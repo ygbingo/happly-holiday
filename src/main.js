@@ -115,14 +115,16 @@ document.addEventListener('fullscreenchange',() => {
 })
 
 const visibility = byId('visibility')
-const queue = []
+const liveQueue = []
+const historyQueue = []
 const lanes = []
+let nextReplay = 0
 function showMessages(visible) {
   stream.hidden = !visible
   visibility.setAttribute('aria-pressed',String(visible))
   describe(visibility, visible ? '隐藏弹幕' : '显示弹幕')
   if (!visible) {
-    queue.length = 0
+    liveQueue.length = 0
     lanes.length = 0
     stream.replaceChildren()
   }
@@ -131,13 +133,19 @@ visibility.addEventListener('click', () => showMessages(stream.hidden))
 
 // Pace each lane by the previous message's width so long wishes never collide.
 function playNext() {
-  if (!queue.length || document.hidden || stream.hidden) return
+  if (document.hidden || stream.hidden) return
   const now = Date.now()
+  if (!liveQueue.length && (!historyQueue.length || now < nextReplay)) return
   const spacing = Math.max(48,innerHeight*.063)
   const count = reduced.matches ? 1 : Math.max(1,Math.floor(innerHeight*.43/spacing))
-  for (let lane=0; lane<count && queue.length; lane++) {
+  for (let lane=0; lane<count; lane++) {
     if (lanes[lane] > now) continue
-    const { name, text, own } = queue.shift()
+    // Space out old wishes so they don't arrive in a wall or block live replies.
+    const replay = !liveQueue.length
+    if (replay && (!historyQueue.length || now < nextReplay)) break
+    const firstReplay = replay && !nextReplay
+    const { name, text, own } = replay ? historyQueue.shift() : liveQueue.shift()
+    if (replay) nextReplay = now + 3200
     const bubble = document.createElement('div')
     bubble.className = 'wish'
     const nick = document.createElement('b')
@@ -152,7 +160,7 @@ function playNext() {
       continue
     }
     const speed = Math.max(74, innerWidth/12)
-    const start = own ? Math.max(innerWidth*.12,innerWidth*.84-width) : innerWidth
+    const start = own || firstReplay ? Math.max(innerWidth*.12,innerWidth*.92-width) : innerWidth
     const duration = (start+width+18)/speed*1000
     lanes[lane] = now + (width+44)/speed*1000
     const scroll = bubble.animate([
@@ -162,20 +170,26 @@ function playNext() {
     scroll.onfinish = () => bubble.remove()
   }
 }
-function enqueue(message, own = false) {
-  if (stream.hidden) return
-  if (own) queue.unshift({...message,own})
-  else if (queue.length < 25) queue.push(message)
+function enqueue(message, { history = false, own = false } = {}) {
+  if (history) historyQueue.push(message)
+  else if (own) liveQueue.unshift({...message,own})
+  else if (!stream.hidden) liveQueue.push(message)
   playNext()
 }
 setInterval(playNext, 250)
-const feed = createMessages(enqueue, { onError:notify })
+const feed = createMessages(enqueue, {
+  onError: notify,
+  canLoadHistory: () => !stream.hidden && !document.hidden && historyQueue.length < 5,
+})
 const nickname = byId('nickname')
 const message = byId('message')
 const form = byId('send')
 const submit = form.querySelector('button')
-form.title = feed.shared ? '昵称与祝福将公开显示 24 小时' : '祝福在当前浏览器的标签页之间同步'
-if (feed.shared) message.placeholder = '写下公开的圣诞祝福…'
+form.title = feed.shared ? '昵称和祝福将永久保存并公开展示' : '祝福在当前浏览器的标签页之间同步'
+if (feed.shared) {
+  message.placeholder = '留下祝福，永久公开'
+  message.setAttribute('aria-description', form.title)
+}
 try { nickname.value = localStorage.getItem(storageKey) || '' } catch { /* Private mode */ }
 nickname.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.isComposing && !message.value.trim()) {
@@ -193,7 +207,7 @@ form.addEventListener('submit',async e => {
     try { localStorage.setItem(storageKey,sent.name) } catch { /* Session only */ }
     if (message.value === original) message.value = ''
     showMessages(true)
-    enqueue(sent,true)
+    enqueue(sent, { own:true })
   } catch (error) {
     notify(error.message)
     if (error.message.includes('昵称')) nickname.focus()

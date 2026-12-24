@@ -19,8 +19,8 @@ alter table public.holiday_messages enable row level security;
 revoke all on public.holiday_messages from public, anon, authenticated;
 grant select, insert (id, name, text) on public.holiday_messages to anon;
 
-create policy read_recent on public.holiday_messages for select to anon
-  using (created_at > now() - interval '24 hours');
+create policy read_wishes on public.holiday_messages for select to anon
+  using (true);
 create policy post_message on public.holiday_messages for insert to anon
   with check (created_at between now() and clock_timestamp());
 
@@ -42,7 +42,6 @@ begin
   ) >= 20 then
     raise sqlstate 'PT429' using message = 'Please wait before posting again';
   end if;
-  delete from public.holiday_messages where created_at <= now() - interval '24 hours';
   return new;
 end;
 $$;

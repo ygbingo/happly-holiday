@@ -3,102 +3,191 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createMessages } from '../src/messages.js'
 
-const row = i => ({ id: String(i), name: '小鹿', text: '祝福' + i, time: Date.now() })
+const old = '2022-12-24T18:00:00.123456+00:00'
+const next = '2022-12-24T18:00:00.123457+00:00'
+const row = (i, at = old) => ({
+  id: String(i).padStart(4, '0'), name: '小鹿', text: '祝福' + i, time: Date.parse(at), created_at: at,
+})
+const series = (length, start = 0, at) => Array.from({ length }, (_, i) => row(start + i, at))
+const ids = rows => rows.map(r => r.id)
 
-function local(t, rows = []) {
-  const key = 'holiday:wishes:/happy-holiday/'
+function clock(t) {
+  globalThis.document = { hidden: false }
+  t.after(() => { delete globalThis.document })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  return async (ms = 0) => {
+    t.mock.timers.tick(ms)
+    await setImmediate()
+  }
+}
+
+function local(t, rows, options = {}) {
+  const key = 'holiday:wishes:/happly-holiday/'
   const storage = new Map([[key, JSON.stringify(rows)]])
   globalThis.window = Object.assign(new EventTarget(), {
-    location: { href: 'https://example.github.io/happy-holiday/' },
+    location: { href: 'https://example.github.io/happly-holiday/' },
     localStorage: {
       getItem: k => storage.get(k) ?? null,
       setItem: (k, value) => storage.set(k, value),
-      removeItem: k => storage.delete(k),
     },
   })
-  const incoming = []
-  const feed = createMessages(message => incoming.push(message))
+  const history = [], live = []
+  const tab = window
+  const feed = createMessages((message, meta) => (meta?.history ? history : live).push(message), options)
   t.after(() => {
     feed.destroy()
-    delete globalThis.window
+    if (tab === globalThis.window) delete globalThis.window
   })
-  const emit = value => window.dispatchEvent(Object.assign(new Event('storage'), {
-    key, newValue: JSON.stringify(value),
-  }))
-  return { feed, incoming, emit, history: () => JSON.parse(storage.get(key)) }
+  function emit(value) {
+    const oldValue = storage.get(key), newValue = JSON.stringify(value)
+    storage.set(key, newValue)
+    window.dispatchEvent(Object.assign(new Event('storage'), { key, oldValue, newValue }))
+  }
+  return { feed, history, live, emit, saved: () => JSON.parse(storage.get(key)) }
 }
 
-test('local history, validation, cross-tab delivery, de-duplication and disposal', async t => {
-  const { feed, incoming, emit, history } = local(t, [
-    { ...row(0), time: Date.now() - 86_400_001 }, row(1), row(2), { ...row(3), text: {} },
-  ])
+test('local replay keeps old messages, validates input and de-duplicates across tabs', async t => {
+  const original = [...series(7), { ...row(7), text: {} }]
+  const { feed, history, live, emit, saved } = local(t, original)
   await setImmediate()
   assert.equal(feed.shared, false)
-  assert.deepEqual(incoming.map(item => item.id), ['1', '2'])
+  assert.deepEqual(ids(history), ids(series(7).reverse()))
   await assert.rejects(feed.send(' ', '你好'), /昵称/)
   await assert.rejects(feed.send('🎄'.repeat(13), '你好'), /12/)
   await assert.rejects(feed.send('小鹿', '\u200b'), /祝福/)
   await assert.rejects(feed.send('小鹿', '🎄'.repeat(61)), /60/)
   const own = await feed.send(' 🎄 ', '🎄'.repeat(60))
   assert.equal(own.name, '🎄')
-  assert.equal(history().at(-1).id, own.id)
+  assert.deepEqual(saved().slice(0, -1), original)
+  assert.equal(saved().at(-1).id, own.id)
   await assert.rejects(feed.send('小鹿', '你好'), /间隔/)
-  emit([...history(), row(4)])
+  emit([...saved(), row(8), row(8), own])
   feed.destroy()
-  emit([row(5)])
-  assert.deepEqual(incoming.map(item => item.id), ['1', '2', '4'])
+  emit([...saved(), row(9)])
+  assert.deepEqual(ids(live), ids([row(8)]))
 })
 
-function shared(t, request) {
-  globalThis.document = { hidden: false }
-  let poll
-  t.mock.method(globalThis, 'setTimeout', callback => { poll = callback })
-  t.mock.method(globalThis, 'fetch', request)
+test('local history can pause while another tab appends, then replay everything on reopening', async t => {
+  const advance = clock(t)
+  let ready = false
+  const first = local(t, series(110), { canLoadHistory: () => ready })
+  await advance()
+  assert.equal(first.history.length, 10)
+  first.emit([...first.saved(), row(110)])
+  assert.deepEqual(ids(first.live), ids([row(110)]))
+  await advance(500)
+  assert.equal(first.history.length, 10)
+  ready = true
+  for (let i = 0; i < 6; i++) await advance(500)
+  assert.deepEqual(ids(first.history), ids(series(110).reverse()))
+  const saved = first.saved()
+  first.feed.destroy()
+  const reopened = local(t, saved)
+  await advance()
+  for (let i = 0; i < 6; i++) await advance(500)
+  assert.deepEqual(ids(reopened.history), ids(saved.reverse()))
+})
+
+// Model PostgREST keyset queries, including microsecond timestamps and UUID ties.
+function shared(t, rows, canLoadHistory) {
+  const advance = clock(t)
+  const history = [], live = [], errors = [], requests = []
+  const server = { post: () => new Response(null, { status: 201 }) }
+  const compare = (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.method === 'POST') return server.post(JSON.parse(options.body))
+    const query = new URL(url).searchParams
+    requests.push(query)
+    const backwards = query.get('order') === 'created_at.desc,id.desc'
+    if (backwards ? server.failHistory : server.failLive) throw new Error('offline')
+    const direction = backwards ? -1 : 1
+    let page = rows.slice().sort((a, b) => direction * compare(a, b))
+    if (query.has('or')) {
+      const [,op,at,id] = query.get('or').match(/^\(created_at\.(gt|lt)\.([^,]+),and\(created_at\.eq\.\2,id\.\1\.([^)]+)\)\)$/)
+      const cursor = { id, created_at: at }
+      page = page.filter(r => (op === 'lt' ? -1 : 1) * compare(r, cursor) > 0)
+    }
+    return Response.json(page.slice(0, Number(query.get('limit'))))
+  })
   const env = { VITE_SUPABASE_URL: 'https://example.supabase.co/', VITE_SUPABASE_ANON_KEY: 'sb_publishable_test' }
-  const incoming = []
-  const errors = []
-  const feed = createMessages(message => incoming.push(message), {
-    env, onError: error => errors.push(error),
+  const feed = createMessages((r, meta) => (meta?.history ? history : live).push(r), {
+    env, canLoadHistory, onError: error => errors.push(error),
   })
-  t.after(() => {
-    feed.destroy()
-    delete globalThis.document
-  })
-  return { feed, incoming, errors, refresh: () => poll() }
+  t.after(() => feed.destroy())
+  return { feed, server, history, live, errors, advance, requests }
 }
 
-test('shared startup, polling and a POST racing with a GET', async t => {
-  const rows = [7, 6, 5, 4, 3, 2, 1].map(row)
-  let finishPost
-  const { feed, incoming, refresh } = shared(t, async (url, options) => {
-    if (options.method === 'POST') {
-      rows.unshift(JSON.parse(options.body))
-      return new Promise(resolve => { finishPost = () => resolve(new Response(null, { status: 201 })) })
-    }
-    return Response.json(rows)
-  })
-  await setImmediate()
-  assert.equal(feed.shared, true)
-  assert.deepEqual(incoming.map(item => item.id), ['3', '4', '5', '6', '7'])
-  const sent = feed.send('小兔', '圣诞快乐')
-  rows.unshift(row(8))
-  await refresh()
-  finishPost()
-  assert.equal((await sent).id, rows[1].id)
-  await refresh()
-  assert.deepEqual(incoming.map(item => item.id), ['3', '4', '5', '6', '7', '8'])
+test('paused history, 125 older messages with tied timestamps and multiple live pages', async t => {
+  const original = [...series(48), ...series(77, 48, next)]
+  const rows = original.slice()
+  let ready = false
+  const { history, live, advance, requests } = shared(t, rows, () => ready)
+  await advance()
+  assert.deepEqual(ids(history), ids(original.slice(-10).reverse()))
+  assert.equal(requests[0].get('select'), 'id,name,text,created_at')
+  const newRows = series(51, 125, next)
+  rows.push(...newRows)
+  await advance(4000)
+  assert.equal(history.length, 10)
+  assert.equal(requests.length, 4)
+  assert.deepEqual(ids(live), ids(newRows))
+  ready = true
+  document.hidden = true
+  await advance(4000)
+  assert.equal(requests.length, 4)
+  document.hidden = false
+  for (let i = 0; i < 6; i++) await advance(500)
+  assert.deepEqual(ids(history), ids(original.reverse()))
+  rows.push({ ...row(1), created_at: '2023-01-01T00:00:00+00:00' })
+  await advance(4000)
+  assert.deepEqual(ids(live), ids(newRows))
 })
 
-test('network errors surface to the caller, then polling recovers', async t => {
-  let offline = true
-  const { feed, incoming, refresh, errors } = shared(t, async () => {
-    if (offline) throw new Error('offline')
-    return Response.json([row(1)])
-  })
+test('POST observed by GET renders only for sender, even when the response is lost', async t => {
+  const rows = []
+  const { feed, server, history, live, advance } = shared(t, rows)
+  await advance()
+  assert.equal(feed.shared, true)
+  let rejectPost
+  server.post = item => {
+    rows.push({ ...item, created_at: old })
+    return new Promise((_, reject) => { rejectPost = reject })
+  }
+  const sent = feed.send('小兔', '圣诞快乐')
+  rows.push(row(1, next))
+  await advance(4000)
+  rejectPost(new Error('lost response'))
+  assert.equal((await sent).id, rows[0].id)
+  await advance(4000)
+  assert.deepEqual(history, [])
+  assert.deepEqual(ids(live), ids([row(1)]))
+})
+
+test('history and live retries keep independent cursors and stop after disposal', async t => {
+  const rows = series(39)
+  const { feed, server, history, live, advance, errors, requests } = shared(t, rows)
+  await advance()
+  server.failHistory = true
+  server.post = () => { throw new Error('offline') }
   await assert.rejects(feed.send('小兔', '圣诞快乐'), /网络/)
-  await setImmediate()
-  assert.match(errors[0], /重连/)
-  offline = false
-  await refresh()
-  assert.equal(incoming[0].id, '1')
+  await advance(500)
+  assert.match(errors[0], /历史/)
+  rows.push(row(39))
+  await advance(3500)
+  assert.deepEqual(ids(live), ids([row(39)]))
+  server.failHistory = false
+  await advance(500)
+  await advance(500)
+  assert.deepEqual(ids(history), ids(series(39).reverse()))
+  server.failLive = true
+  rows.push(row(40))
+  await advance(3000)
+  assert.match(errors[1], /重连/)
+  server.failLive = false
+  await advance(4000)
+  assert.deepEqual(ids(live), ids([row(39), row(40)]))
+  feed.destroy()
+  const count = requests.length
+  await advance(10_000)
+  assert.equal(requests.length, count)
 })
