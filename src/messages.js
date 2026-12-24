@@ -120,7 +120,7 @@ function sharedFeed(url, key) {
 }
 
 export function createMessages(onIncoming, {
-  onError = () => {}, canLoadHistory = () => true, env = import.meta.env ?? {},
+  onError = () => {}, canLoadHistory = () => true, onHistoryEnd = () => {}, env = import.meta.env ?? {},
 } = {}) {
   const url = env.VITE_SUPABASE_URL?.trim() || ''
   const key = env.VITE_SUPABASE_ANON_KEY?.trim() || ''
@@ -174,7 +174,10 @@ export function createMessages(onIncoming, {
     const rows = await feed.history(limit)
     first = false
     receive(rows, true)
-    return rows.length === limit
+    if (rows.length === limit) return true
+    // Keep completion outside the retry loop, even if the consumer throws.
+    queueMicrotask(() => { if (!closed) onHistoryEnd() })
+    return false
   }, 500, '暂时无法读取历史祝福，正在重试')
 
   const stopLive = shared && repeat(async () => {

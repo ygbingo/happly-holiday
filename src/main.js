@@ -2,6 +2,7 @@ import './style.css'
 import { createScene } from './scene.js'
 import { localPeriod } from './period.js'
 import { createMessages } from './messages.js'
+import { createWishPlayback } from './wish-playback.js'
 
 const byId = id => document.getElementById(id)
 const world = byId('world')
@@ -115,19 +116,16 @@ document.addEventListener('fullscreenchange',() => {
 })
 
 const visibility = byId('visibility')
-const liveQueue = []
-const historyQueue = []
+const wishPlayback = createWishPlayback()
 const lanes = []
-let nextReplay = 0
 function showMessages(visible) {
   stream.hidden = !visible
   visibility.setAttribute('aria-pressed',String(visible))
   describe(visibility, visible ? '隐藏弹幕' : '显示弹幕')
   if (!visible) {
-    liveQueue.length = 0
     lanes.length = 0
     stream.replaceChildren()
-  }
+  } else playNext()
 }
 visibility.addEventListener('click', () => showMessages(stream.hidden))
 
@@ -135,22 +133,19 @@ visibility.addEventListener('click', () => showMessages(stream.hidden))
 function playNext() {
   if (document.hidden || stream.hidden) return
   const now = Date.now()
-  if (!liveQueue.length && (!historyQueue.length || now < nextReplay)) return
   const spacing = Math.max(48,innerHeight*.063)
   const count = reduced.matches ? 1 : Math.max(1,Math.floor(innerHeight*.43/spacing))
   for (let lane=0; lane<count; lane++) {
     if (lanes[lane] > now) continue
-    // Space out old wishes so they don't arrive in a wall or block live replies.
-    const replay = !liveQueue.length
-    if (replay && (!historyQueue.length || now < nextReplay)) break
-    const firstReplay = replay && !nextReplay
-    const { name, text, own } = replay ? historyQueue.shift() : liveQueue.shift()
-    if (replay) nextReplay = now + 3200
+    const wish = wishPlayback.take(now, stream.childElementCount > 0)
+    if (!wish) break
     const bubble = document.createElement('div')
     bubble.className = 'wish'
+    // The live region should announce each wish only once.
+    if (wish.repeating) bubble.setAttribute('aria-hidden', 'true')
     const nick = document.createElement('b')
-    nick.textContent = name
-    bubble.append(nick, text)
+    nick.textContent = wish.name
+    bubble.append(nick, wish.text)
     stream.append(bubble)
     bubble.style.top = 'calc(24% + '+ lane*spacing +'px)'
     const width = bubble.offsetWidth
@@ -160,7 +155,7 @@ function playNext() {
       continue
     }
     const speed = Math.max(74, innerWidth/12)
-    const start = own || firstReplay ? Math.max(innerWidth*.12,innerWidth*.92-width) : innerWidth
+    const start = wish.immediate ? Math.max(innerWidth*.12,innerWidth*.92-width) : innerWidth
     const duration = (start+width+18)/speed*1000
     lanes[lane] = now + (width+44)/speed*1000
     const scroll = bubble.animate([
@@ -170,16 +165,15 @@ function playNext() {
     scroll.onfinish = () => bubble.remove()
   }
 }
-function enqueue(message, { history = false, own = false } = {}) {
-  if (history) historyQueue.push(message)
-  else if (own) liveQueue.unshift({...message,own})
-  else if (!stream.hidden) liveQueue.push(message)
+function enqueue(message, options) {
+  wishPlayback.add(message, options)
   playNext()
 }
 setInterval(playNext, 250)
 const feed = createMessages(enqueue, {
   onError: notify,
-  canLoadHistory: () => !stream.hidden && !document.hidden && historyQueue.length < 5,
+  canLoadHistory: () => !stream.hidden && !document.hidden && wishPlayback.needsHistory(),
+  onHistoryEnd: wishPlayback.finishHistory,
 })
 const nickname = byId('nickname')
 const message = byId('message')
@@ -206,8 +200,8 @@ form.addEventListener('submit',async e => {
     const sent = await feed.send(nickname.value,original)
     try { localStorage.setItem(storageKey,sent.name) } catch { /* Session only */ }
     if (message.value === original) message.value = ''
-    showMessages(true)
     enqueue(sent, { own:true })
+    if (stream.hidden) showMessages(true)
   } catch (error) {
     notify(error.message)
     if (error.message.includes('昵称')) nickname.focus()

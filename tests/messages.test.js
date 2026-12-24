@@ -88,10 +88,19 @@ test('local history can pause while another tab appends, then replay everything 
   assert.deepEqual(ids(reopened.history), ids(saved.reverse()))
 })
 
+test('destroying the feed while its last page is pending suppresses completion', async t => {
+  const onHistoryEnd = t.mock.fn()
+  const { feed } = local(t, series(2), { onHistoryEnd })
+  await Promise.resolve()
+  feed.destroy()
+  await setImmediate()
+  assert.equal(onHistoryEnd.mock.callCount(), 0)
+})
+
 // Model PostgREST keyset queries, including microsecond timestamps and UUID ties.
 function shared(t, rows, canLoadHistory) {
   const advance = clock(t)
-  const history = [], live = [], errors = [], requests = []
+  const history = [], live = [], errors = [], requests = [], finished = []
   const server = { post: () => new Response(null, { status: 201 }) }
   const compare = (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -112,9 +121,10 @@ function shared(t, rows, canLoadHistory) {
   const env = { VITE_SUPABASE_URL: 'https://example.supabase.co/', VITE_SUPABASE_ANON_KEY: 'sb_publishable_test' }
   const feed = createMessages((r, meta) => (meta?.history ? history : live).push(r), {
     env, canLoadHistory, onError: error => errors.push(error),
+    onHistoryEnd: () => finished.push(history.length),
   })
   t.after(() => feed.destroy())
-  return { feed, server, history, live, errors, advance, requests }
+  return { feed, server, history, live, errors, advance, requests, finished }
 }
 
 test('paused history, 125 older messages with tied timestamps and multiple live pages', async t => {
@@ -145,8 +155,9 @@ test('paused history, 125 older messages with tied timestamps and multiple live 
 
 test('POST observed by GET renders only for sender, even when the response is lost', async t => {
   const rows = []
-  const { feed, server, history, live, advance } = shared(t, rows)
+  const { feed, server, history, live, advance, finished } = shared(t, rows)
   await advance()
+  assert.deepEqual(finished, [0])
   assert.equal(feed.shared, true)
   let rejectPost
   server.post = item => {
@@ -160,24 +171,28 @@ test('POST observed by GET renders only for sender, even when the response is lo
   assert.equal((await sent).id, rows[0].id)
   await advance(4000)
   assert.deepEqual(history, [])
+  assert.deepEqual(finished, [0])
   assert.deepEqual(ids(live), ids([row(1)]))
 })
 
 test('history and live retries keep independent cursors and stop after disposal', async t => {
   const rows = series(39)
-  const { feed, server, history, live, advance, errors, requests } = shared(t, rows)
+  const { feed, server, history, live, advance, errors, requests, finished } = shared(t, rows)
   await advance()
   server.failHistory = true
   server.post = () => { throw new Error('offline') }
   await assert.rejects(feed.send('小兔', '圣诞快乐'), /网络/)
   await advance(500)
   assert.match(errors[0], /历史/)
+  assert.deepEqual(finished, [])
   rows.push(row(39))
   await advance(3500)
   assert.deepEqual(ids(live), ids([row(39)]))
   server.failHistory = false
   await advance(500)
+  assert.deepEqual(finished, [])
   await advance(500)
+  assert.deepEqual(finished, [39])
   assert.deepEqual(ids(history), ids(series(39).reverse()))
   server.failLive = true
   rows.push(row(40))
@@ -190,4 +205,5 @@ test('history and live retries keep independent cursors and stop after disposal'
   const count = requests.length
   await advance(10_000)
   assert.equal(requests.length, count)
+  assert.deepEqual(finished, [39])
 })
