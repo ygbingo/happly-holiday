@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0a1b40">
+    <title>Merry Christmas · 外滩圣诞树</title>
+    <link rel="icon" href="./star.svg" type="image/svg+xml">
+  </head>
+  <body>
+    <main id="card">
+      <canvas id="world" aria-label="像素风上海外滩与圣诞树，左右拖动可旋转圣诞树"></canvas>
+      <button id="squirrel" hidden aria-label="和树上的小松鼠打招呼" title="和小松鼠打招呼"></button>
+      <header>
+        <h1 lang="en">Merry<br><span>Christmas</span>
+          <svg class="flourish" viewBox="0 0 218 44" fill="none" aria-hidden="true">
+            <path d="M5 30C39 8 126 2 189 7C203 8 220 10 204 16C179 25 121 22 115 11C106-4 158 1 187 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M170 35Q175 35 179 27Q178 35 186 35Q177 35 176 43Q177 35 170 35" fill="currentColor"/>
+          </svg>
+          <i></i><i></i><i></i>
+        </h1>
+        <nav aria-label="场景与播放">
+          <div class="picker">
+            <button id="period" class="glass" aria-expanded="false" aria-controls="periods" title="切换场景">
+              <svg><use href="#night"/></svg><span>夜晚</span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="periods" class="glass" hidden></div>
+          </div>
+          <button class="glass circle" id="music" aria-label="播放 Jingle Bells" title="播放 Jingle Bells" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path d="M8 17.5V6l12-2.5V15M8 9l12-2.5"/><ellipse cx="5.25" cy="17.5" rx="2.8" ry="2.27"/><ellipse cx="17.25" cy="15" rx="2.8" ry="2.27"/></svg>
+          </button>
+          <button class="glass circle" id="visibility" aria-label="隐藏弹幕" title="隐藏弹幕" aria-pressed="true">
+            <svg viewBox="0 0 24 24"><path d="M5 4h14q3 0 3 3v10q0 3-3 3H5q-3 0-3-3V7q0-3 3-3Z M6 9h6m3 0h3m-12 6h3m3 0h6"/><path class="slash" d="M3 3l18 18"/></svg>
+          </button>
+          <button class="glass circle" id="motion" hidden aria-label="开启动画">
+            <svg viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z"/><path d="M8 5v14M16 5v14"/></svg>
+          </button>
+          <button class="glass circle" id="fullscreen" aria-label="进入全屏" title="进入全屏">
+            <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
+          </button>
+        </nav>
+      </header>
+      <div id="stream" aria-live="polite"></div>
+      <div class="bottom">
+        <div id="notice" role="status"></div>
+        <form class="glass" id="send" autocomplete="off">
+          <label class="nickname">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4.5 20.5v-1a7.5 5 0 0 1 15 0v1"/></svg>
+            <input id="nickname" aria-label="昵称" placeholder="昵称" maxlength="24" enterkeyhint="next">
+          </label>
+          <input id="message" aria-label="圣诞祝福" placeholder="写下你的圣诞祝福…" maxlength="120" enterkeyhint="send">
+          <button class="send" type="submit">
+            <svg viewBox="0 0 24 24"><path d="m21 3-7.1 18-3.65-7.24L3 10.1Z M10.3 13.7 21 3"/></svg>发送
+          </button>
+        </form>
+      </div>
+    </main>
+    <audio id="audio" src="./audio/jingle-bells.mp3" preload="none" loop></audio>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="night" viewBox="0 0 24 24"><path d="M20.98 14.01A9.3 9.3 0 1 1 10.2 3.06 7.6 7.6 0 0 0 20.98 14Z"/><path d="M17.5 3v5M15 5.5h5"/></symbol>
+      <symbol id="noon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.1"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+      <symbol id="morning" viewBox="0 0 24 24"><path d="M2 16h20M5 20h14M7 16a5 5 0 0 1 10 0M12 3v4M4 8l2 2m12 0 2-2"/></symbol>
+      <symbol id="auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/></symbol>
+    </svg>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

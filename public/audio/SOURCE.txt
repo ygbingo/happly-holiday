@@ -1,0 +1,11 @@
+Jingle Bells（铃儿响叮当）
+
+J. Pierpont 作曲，G. W. Bemis 编配，O. Ditson & Co. 1888 年出版。
+公版谱选自《College Songs and Popular Ballads for Guitar》第 109 页。
+夏威夷州档案馆藏本 M93-17-135，PDF 第 112 页
+https://files.hawaii.gov/dags/archives/M93/M93-17-135_o.pdf#page=112
+
+本页使用该谱第一段及副歌。主旋律采用八音盒音色，保留谱中吉他伴奏。
+音频由 tools/music/render.py 本地渲染，无外部录音或音色采样。
+仓库已包含 MP3，部署时无需安装音频工具。重新渲染时需安装 NumPy
+及支持 libmp3lame 的 FFmpeg，在仓库根目录运行 python3 tools/music/render.py。
